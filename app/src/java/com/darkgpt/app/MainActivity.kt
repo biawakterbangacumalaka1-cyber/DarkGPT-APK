@@ -2,8 +2,6 @@ package com.darkgpt.app
 
 import android.app.Activity
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
@@ -18,21 +16,26 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.ProgressBar
+import android.widget.Button
 import android.widget.Toast
-import android.app.DownloadManager
-import android.net.Uri
-import android.content.Context
 import android.content.Intent
-import android.os.Environment
+import android.net.Uri
+import android.util.Log
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewStartUpConfig
+import androidx.webkit.WebViewStartUpResult
+import androidx.webkit.WebViewStartupException
+import androidx.webkit.WebViewOutcomeReceiver
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
-    private lateinit var root: FrameLayout
-    private lateinit var webView: WebView
-
     private val website = "https://darkgptt.vercel.app"
+    private lateinit var root: FrameLayout
+    private var webView: WebView? = null
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+    private var initialized = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,14 +44,10 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
 
         showSplash()
-
-        handler.postDelayed({
-            loadWebsite()
-        }, 1800)
+        initializeWebView()
     }
 
     private fun showSplash() {
-
         root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
 
@@ -61,8 +60,8 @@ class MainActivity : Activity() {
         val logo = TextView(this).apply {
             text = "D"
             textSize = 64f
-            setTextColor(Color.rgb(255, 35, 35))
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            setTextColor(Color.RED)
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
 
@@ -70,26 +69,23 @@ class MainActivity : Activity() {
             text = "DARK GPT"
             textSize = 28f
             setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
 
         val subtitle = TextView(this).apply {
             text = "SECRET AI SYSTEM"
             textSize = 11f
-            letterSpacing = 0.3f
             setTextColor(Color.GRAY)
             gravity = Gravity.CENTER
         }
 
-        val loading = ProgressBar(this).apply {
+        val progress = ProgressBar(this).apply {
             indeterminateTintList =
-                android.content.res.ColorStateList.valueOf(
-                    Color.rgb(255, 35, 35)
-                )
+                android.content.res.ColorStateList.valueOf(Color.RED)
         }
 
-        val initializing = TextView(this).apply {
+        val loading = TextView(this).apply {
             text = "Initializing Dark GPT"
             textSize = 14f
             setTextColor(Color.WHITE)
@@ -98,21 +94,20 @@ class MainActivity : Activity() {
 
         layout.addView(logo)
         layout.addView(title)
+        layout.addView(subtitle)
 
         layout.addView(
-            subtitle,
+            progress,
             LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                50,
+                50
             ).apply {
-                bottomMargin = 45
+                topMargin = 45
             }
         )
 
-        layout.addView(loading)
-
         layout.addView(
-            initializing,
+            loading,
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -124,151 +119,196 @@ class MainActivity : Activity() {
         root.addView(
             layout,
             FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                -1,
+                -1
             )
         )
 
         setContentView(root)
     }
 
-    private fun loadWebsite() {
+    private fun initializeWebView() {
 
-        webView = WebView(this)
+        val config = WebViewStartUpConfig.Builder(executor)
+            .build()
 
-        webView.setBackgroundColor(Color.BLACK)
+        WebViewCompat.startUpWebView(
+            applicationContext,
+            config,
+            object : WebViewOutcomeReceiver<
+                WebViewStartUpResult,
+                WebViewStartupException
+            > {
 
-        val settings = webView.settings
+                override fun onResult(result: WebViewStartUpResult) {
+                    runOnUiThread {
+                        setupWebView()
+                    }
+                }
 
-        settings.javaScriptEnabled = true
-        settings.domStorageEnabled = true
-        settings.databaseEnabled = true
-        settings.loadsImagesAutomatically = true
-        settings.cacheMode = WebSettings.LOAD_DEFAULT
-        settings.javaScriptCanOpenWindowsAutomatically = true
-        settings.setSupportMultipleWindows(false)
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        settings.allowFileAccess = false
-        settings.allowContentAccess = false
+                override fun onError(error: WebViewStartupException) {
+                    Log.e("DarkGPT", "WebView startup failed", error)
 
-        webView.webViewClient = object : WebViewClient() {
+                    runOnUiThread {
+                        showError(
+                            "WebView initialization failed.\nPlease update Android System WebView."
+                        )
+                    }
+                }
+            }
+        )
+    }
 
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
+    private fun setupWebView() {
 
-                val url = request?.url ?: return false
-                val host = url.host ?: return false
+        if (isFinishing || initialized) return
 
-                if (
-                    host == "darkgptt.vercel.app" ||
-                    host.endsWith(".vercel.app")
+        initialized = true
+
+        try {
+            val browser = WebView(this)
+            webView = browser
+
+            browser.setBackgroundColor(Color.BLACK)
+
+            browser.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                loadsImagesAutomatically = true
+                cacheMode = WebSettings.LOAD_DEFAULT
+                javaScriptCanOpenWindowsAutomatically = true
+                setSupportMultipleWindows(false)
+                mixedContentMode =
+                    WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                allowFileAccess = false
+                allowContentAccess = false
+            }
+
+            browser.webViewClient = object : WebViewClient() {
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+
+                    val uri = request?.url ?: return false
+                    val host = uri.host ?: return false
+
+                    if (
+                        host == "darkgptt.vercel.app" ||
+                        host.endsWith(".vercel.app")
+                    ) {
+                        return false
+                    }
+
+                    try {
+                        startActivity(
+                            Intent(Intent.ACTION_VIEW, uri)
+                        )
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Cannot open link",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+
+                    return true
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: android.webkit.WebResourceError?
                 ) {
-                    return false
+                    if (request?.isForMainFrame == true) {
+                        Log.e(
+                            "DarkGPT",
+                            "Website error: ${error?.description}"
+                        )
+                    }
                 }
+            }
 
-                try {
-                    startActivity(
-                        Intent(Intent.ACTION_VIEW, url)
-                    )
-                } catch (e: Exception) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Cannot open this link",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+            browser.webChromeClient = WebChromeClient()
 
-                return true
+            root.removeAllViews()
+
+            root.addView(
+                browser,
+                FrameLayout.LayoutParams(-1, -1)
+            )
+
+            browser.loadUrl(website)
+
+        } catch (e: Exception) {
+            Log.e("DarkGPT", "WebView error", e)
+            showError("Unable to start Dark GPT: ${e.message}")
+        }
+    }
+
+    private fun showError(message: String) {
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(30, 30, 30, 30)
+        }
+
+        val title = TextView(this).apply {
+            text = "DARK GPT"
+            textSize = 26f
+            setTextColor(Color.RED)
+            gravity = Gravity.CENTER
+        }
+
+        val error = TextView(this).apply {
+            text = message
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+
+        val retry = Button(this).apply {
+            text = "RETRY"
+            setOnClickListener {
+                initialized = false
+                showSplash()
+                initializeWebView()
             }
         }
 
-        webView.webChromeClient = WebChromeClient()
-
-        webView.setDownloadListener {
-            url, userAgent, contentDisposition, mimeType, _ ->
-
-            try {
-                val request = DownloadManager.Request(Uri.parse(url))
-
-                request.setMimeType(mimeType)
-
-                request.addRequestHeader(
-                    "User-Agent",
-                    userAgent
-                )
-
-                request.setTitle(
-                    "Dark GPT Download"
-                )
-
-                request.setDescription(
-                    "Downloading file..."
-                )
-
-                request.setNotificationVisibility(
-                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
-                )
-
-                request.setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS,
-                    "DarkGPT.apk"
-                )
-
-                val manager = getSystemService(
-                    Context.DOWNLOAD_SERVICE
-                ) as DownloadManager
-
-                manager.enqueue(request)
-
-                Toast.makeText(
-                    this,
-                    "Download started",
-                    Toast.LENGTH_SHORT
-                ).show()
-
-            } catch (e: Exception) {
-                Toast.makeText(
-                    this,
-                    "Download failed: ${e.message}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
+        layout.addView(title)
+        layout.addView(error)
+        layout.addView(retry)
 
         root.removeAllViews()
 
         root.addView(
-            webView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            layout,
+            FrameLayout.LayoutParams(-1, -1)
         )
 
         setContentView(root)
-
-        webView.loadUrl(website)
     }
 
-    @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        val browser = webView
 
-        if (::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
+        if (browser != null && browser.canGoBack()) {
+            browser.goBack()
         } else {
             super.onBackPressed()
         }
     }
 
     override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
+        webView?.stopLoading()
+        webView?.destroy()
+        webView = null
 
-        if (::webView.isInitialized) {
-            webView.destroy()
-        }
-
+        executor.shutdown()
         super.onDestroy()
     }
 }
